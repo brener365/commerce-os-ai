@@ -1,0 +1,522 @@
+// Commerce OS AI — Prisma Schema
+// PostgreSQL + Multi-tenant SaaS architecture
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// MULTI-TENANT: Organizations & Users
+// ─────────────────────────────────────────────
+
+model Organization {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  domain      String?  @unique
+  logo        String?
+  plan        Plan     @default(STARTER)
+  stripeCustomerId String?  @unique
+  stripeSubscriptionId String? @unique
+  subscriptionStatus   SubscriptionStatus @default(TRIALING)
+  trialEndsAt DateTime?
+  settings    Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users         OrganizationUser[]
+  products      Product[]
+  suppliers     Supplier[]
+  competitors   Competitor[]
+  forecasts     ForecastReport[]
+  automations   Automation[]
+  integrations  Integration[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@index([slug])
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  avatar       String?
+  passwordHash String?
+  googleId     String?  @unique
+  emailVerified Boolean @default(false)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  organizations OrganizationUser[]
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]
+}
+
+model OrganizationUser {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  role           UserRole     @default(MEMBER)
+  invitedBy      String?
+  joinedAt       DateTime     @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// PRODUCTS & CATALOG
+// ─────────────────────────────────────────────
+
+model Product {
+  id             String        @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  images         String[]
+  category       String?
+  tags           String[]
+  status         ProductStatus @default(ACTIVE)
+
+  // Supplier info
+  supplierId     String?
+  supplierSku    String?
+  supplierUrl    String?
+  supplierPrice  Float?
+  moq            Int?          // Minimum order quantity
+  leadTimeDays   Int?
+
+  // Pricing
+  costPrice      Float?
+  sellingPrice   Float?
+  suggestedPrice Float?
+  currency       String        @default("BRL")
+
+  // Financial metrics
+  grossMargin    Float?
+  netMargin      Float?
+  markup         Float?
+  breakEven      Float?
+  roi            Float?
+
+  // Tax & fees (Brazil)
+  importTax      Float?        @default(0)
+  icms           Float?        @default(0)
+  pis            Float?        @default(0)
+  cofins         Float?        @default(0)
+  marketplaceFee Float?        @default(0.16) // 16% avg
+  shippingCost   Float?
+
+  // AI Scores
+  viralScore     Float?        @default(0)  // 0-100
+  trendMomentum  Float?        @default(0)
+  saturationRisk Float?        @default(0)
+  profitPotential Float?       @default(0)
+
+  // Marketplace data
+  amazonAsin     String?
+  shopeeId       String?
+  mercadoLivreId String?
+  shopifyId      String?
+
+  // Analytics
+  totalSales     Int           @default(0)
+  totalRevenue   Float         @default(0)
+  averageRating  Float?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organization  Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplier      Supplier?        @relation(fields: [supplierId], references: [id])
+  salesHistory  SalesRecord[]
+  priceHistory  PriceHistory[]
+  forecasts     ForecastReport[]
+
+  @@index([organizationId])
+  @@index([viralScore])
+  @@index([supplierId])
+}
+
+model PriceHistory {
+  id        String   @id @default(cuid())
+  productId String
+  price     Float
+  source    String   // manual, competitor, ai-suggested
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+}
+
+model SalesRecord {
+  id             String   @id @default(cuid())
+  productId      String
+  organizationId String
+  quantity       Int
+  revenue        Float
+  cost           Float
+  profit         Float
+  marketplace    String?
+  date           DateTime
+  createdAt      DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, date])
+  @@index([organizationId, date])
+}
+
+// ─────────────────────────────────────────────
+// SUPPLIERS
+// ─────────────────────────────────────────────
+
+model Supplier {
+  id             String         @id @default(cuid())
+  organizationId String
+  name           String
+  platform       SupplierPlatform
+  url            String?
+  country        String?
+  rating         Float?
+  reviewCount    Int?
+  responseRate   Float?
+  yearsActive    Int?
+  verified       Boolean        @default(false)
+  goldSupplier   Boolean        @default(false)
+  certifications String[]
+
+  // AI Trust Score
+  trustScore     Float?         @default(0)  // 0-100
+  trustFactors   Json?
+
+  // Contact
+  email          String?
+  whatsapp       String?
+  website        String?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  products     Product[]
+
+  @@index([organizationId])
+  @@index([trustScore])
+}
+
+// ─────────────────────────────────────────────
+// COMPETITOR ANALYSIS
+// ─────────────────────────────────────────────
+
+model Competitor {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  url            String
+  marketplace    String
+  category       String?
+
+  // Analyzed metrics
+  estimatedMonthlySales Int?
+  averagePrice     Float?
+  reviewCount      Int?
+  averageRating    Float?
+  estimatedRevenue Float?
+  marketPosition   String?
+
+  // AI analysis
+  strengths     String[]
+  weaknesses    String[]
+  opportunities String[]
+  report        Json?
+
+  lastAnalyzedAt DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+// ─────────────────────────────────────────────
+// FORECASTING
+// ─────────────────────────────────────────────
+
+model ForecastReport {
+  id             String   @id @default(cuid())
+  organizationId String
+  productId      String?
+  type           ForecastType @default(REVENUE)
+  model          ForecastModel @default(ARIMA)
+
+  // Predictions
+  forecast30d    Float?
+  forecast60d    Float?
+  forecast90d    Float?
+  forecast180d   Float?
+
+  // Scenarios
+  pessimistic    Json?
+  realistic      Json?
+  optimistic     Json?
+
+  // Growth
+  projectedGrowth Float?
+  confidence      Float?
+
+  // Time series data
+  historicalData Json?
+  forecastData   Json?
+
+  generatedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  product      Product?     @relation(fields: [productId], references: [id])
+
+  @@index([organizationId])
+  @@index([productId])
+}
+
+// ─────────────────────────────────────────────
+// TREND INTELLIGENCE
+// ─────────────────────────────────────────────
+
+model TrendSignal {
+  id          String   @id @default(cuid())
+  keyword     String
+  platform    TrendPlatform
+  score       Float
+  momentum    Float
+  volume      Int?
+  growth7d    Float?
+  growth30d   Float?
+  region      String?
+  category    String?
+  data        Json?
+  detectedAt  DateTime @default(now())
+
+  @@index([keyword, platform])
+  @@index([score])
+  @@index([detectedAt])
+}
+
+// ─────────────────────────────────────────────
+// AUTOMATIONS
+// ─────────────────────────────────────────────
+
+model Automation {
+  id             String           @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  trigger        AutomationTrigger
+  conditions     Json             @default("[]")
+  actions        Json             @default("[]")
+  isActive       Boolean          @default(true)
+  lastRunAt      DateTime?
+  runCount       Int              @default(0)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+// ─────────────────────────────────────────────
+// INTEGRATIONS
+// ─────────────────────────────────────────────
+
+model Integration {
+  id             String              @id @default(cuid())
+  organizationId String
+  platform       IntegrationPlatform
+  name           String
+  accessToken    String?
+  refreshToken   String?
+  tokenExpiresAt DateTime?
+  shopDomain     String?
+  isActive       Boolean             @default(true)
+  lastSyncAt     DateTime?
+  settings       Json                @default("{}")
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, platform])
+  @@index([organizationId])
+}
+
+// ─────────────────────────────────────────────
+// NOTIFICATIONS
+// ─────────────────────────────────────────────
+
+model Notification {
+  id             String             @id @default(cuid())
+  organizationId String
+  title          String
+  message        String
+  type           NotificationType
+  priority       NotificationPriority @default(NORMAL)
+  data           Json?
+  isRead         Boolean            @default(false)
+  readAt         DateTime?
+  createdAt      DateTime           @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isRead])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────
+// AUDIT LOGS
+// ─────────────────────────────────────────────
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String?
+  action         String
+  resource       String
+  resourceId     String?
+  oldValues      Json?
+  newValues      Json?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User?        @relation(fields: [userId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@index([resource, resourceId])
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum Plan {
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum ProductStatus {
+  ACTIVE
+  INACTIVE
+  DRAFT
+  ARCHIVED
+}
+
+enum SupplierPlatform {
+  ALIBABA
+  MADE_IN_CHINA
+  ALIEXPRESS
+  CJ_DROPSHIPPING
+  TEMU
+  PLATFORM_1688
+  DIRECT
+  OTHER
+}
+
+enum ForecastType {
+  REVENUE
+  UNITS
+  PROFIT
+}
+
+enum ForecastModel {
+  LINEAR_REGRESSION
+  ARIMA
+  MOVING_AVERAGE
+  HYBRID
+}
+
+enum TrendPlatform {
+  TIKTOK_SHOP
+  SHOPEE
+  AMAZON
+  GOOGLE_TRENDS
+  META_ADS
+  ALIEXPRESS
+}
+
+enum AutomationTrigger {
+  VIRAL_PRODUCT_DETECTED
+  MARGIN_DROP
+  STOCK_LOW
+  WEEKLY_REPORT
+  COMPETITOR_PRICE_CHANGE
+  NEW_TREND_DETECTED
+  DAILY_SUGGESTIONS
+}
+
+enum IntegrationPlatform {
+  SHOPIFY
+  SHOPEE
+  MERCADO_LIVRE
+  META_ADS
+  GOOGLE_ANALYTICS
+  STRIPE
+}
+
+enum NotificationType {
+  VIRAL_ALERT
+  MARGIN_ALERT
+  STOCK_ALERT
+  COMPETITOR_ALERT
+  TREND_ALERT
+  WEEKLY_REPORT
+  SYSTEM
+}
+
+enum NotificationPriority {
+  LOW
+  NORMAL
+  HIGH
+  CRITICAL
+}
